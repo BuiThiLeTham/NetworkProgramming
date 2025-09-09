@@ -114,27 +114,31 @@ app.put('/users/:id', (req, res) => {
 // API: Delete user
 app.delete('/users/:id', (req, res) => {
   const { id } = req.params;
+  console.log(`Yêu cầu xóa user với ID: ${id}`); // Log để debug
   // Kiểm tra user tồn tại
   const checkSql = 'SELECT * FROM users WHERE id = ?';
   db.query(checkSql, [id], (err, results) => {
     if (err) {
-      return res.status(500).json({ error: err.message });
+      console.error('Lỗi kiểm tra user:', err);
+      return res.status(500).json({ error: 'Lỗi server: ' + err.message });
     }
     if (results.length === 0) {
+      console.log(`User ID ${id} không tồn tại`);
       return res.status(404).json({ error: 'User không tồn tại' });
     }
     const sql = 'DELETE FROM users WHERE id = ?';
     db.query(sql, [id], (err, result) => {
       if (err) {
-        return res.status(500).json({ error: err.message });
+        console.error('Lỗi xóa user:', err);
+        return res.status(500).json({ error: 'Lỗi server: ' + err.message });
       }
-      // Broadcast realtime qua Socket.IO (gửi ID để client xóa khỏi list)
-      io.emit('userDeleted', { id });  // Gửi đến tất cả client
-      res.status(200).json({ message: 'User đã xóa thành công', id });
+      console.log(`User ID ${id} đã xóa thành công`);
+      // Broadcast sự kiện xóa qua Socket.IO
+      io.emit('userDeleted', { id: Number(id) }); // Đảm bảo ID là số
+      res.status(200).json({ message: 'User đã xóa thành công', id: Number(id) });
     });
   });
 });
-
 // Socket.IO: Xử lý kết nối client
 io.on('connection', (socket) => {
   console.log('Client kết nối:', socket.id);
