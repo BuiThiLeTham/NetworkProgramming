@@ -1,4 +1,4 @@
-09/09/2026 </br>
+09/09/2026: my_web </br>
 <h1>Trang web cơ bản gồm mô hình 3 lớp: React (frontend) + Node.js/Express (backend) + MySQL (database), có realtime bằng Socket.IO. và đồng bộ hóa.
       <h3>Chức năng chính</h3>
       <ul>
