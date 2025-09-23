@@ -20,6 +20,7 @@ class ChatClient:
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.p2p_server_socket = None
         self.running = True
+        self.server_connected = False  # Trạng thái kết nối với server
 
         # Gắn sự kiện đóng cửa sổ vào phương thức logout
         self.master.protocol("WM_DELETE_WINDOW", self.logout)
@@ -157,6 +158,7 @@ class ChatClient:
             response = json.loads(self.socket.recv(1024).decode())
             if response['status'] == 'success':
                 self.clients = response['clients']
+                self.server_connected = True
                 self.update_online_list()
                 self.username_label.config(text=f"Logged in as: {self.username}")
                 self.master.title(f"P2P Chat Application - {self.username}")
@@ -183,7 +185,7 @@ class ChatClient:
             return False
 
     def receive_server_messages(self):
-        while self.running:
+        while self.running and self.server_connected:
             try:
                 data = self.socket.recv(1024).decode()
                 if not data:
@@ -201,22 +203,50 @@ class ChatClient:
                 break
 
     def handle_server_disconnect(self):
-        """Xử lý khi server ngắt kết nối"""
-        if self.running:
-            self.running = False
-            self.clients.clear()
-            self.update_online_list()
-            self.chat_text.insert(tk.END, "System: Server disconnected. Please restart the application.\n")
+        """Xử lý khi server ngắt kết nối, bắt đầu ping P2P"""
+        if self.server_connected:
+            self.server_connected = False
+            self.chat_text.insert(tk.END, "System: Server disconnected. Using P2P mode to maintain communication.\n")
             self.chat_text.see(tk.END)
             try:
                 self.socket.close()
-                if self.p2p_server_socket:
-                    self.p2p_server_socket.close()
+                self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             except:
                 pass
-            self.username_label.config(text="Logged in as: Not logged in")
-            self.chat_frame.pack_forget()
-            self.login_frame.pack(pady=50)
+            # Bắt đầu ping các client để cập nhật danh sách
+            threading.Thread(target=self.ping_clients, daemon=True).start()
+
+    def ping_clients(self):
+        """Ping các client để kiểm tra trạng thái online"""
+        while self.running and not self.server_connected:
+            if not self.clients or len(self.clients) <= 1:
+                time.sleep(5)
+                continue
+            failed_recipients = []
+            for recipient, port in list(self.clients.items()):
+                if recipient != self.username:
+                    try:
+                        peer_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                        peer_socket.settimeout(3)
+                        peer_socket.connect(('127.0.0.1', port))
+                        peer_socket.send(json.dumps({
+                            'type': 'ping',
+                            'sender': self.username
+                        }).encode())
+                        response = peer_socket.recv(1024).decode()
+                        msg = json.loads(response)
+                        if msg['type'] != 'pong':
+                            failed_recipients.append(recipient)
+                        peer_socket.close()
+                    except:
+                        failed_recipients.append(recipient)
+            if failed_recipients:
+                for recipient in failed_recipients:
+                    self.clients.pop(recipient, None)
+                    self.chat_text.insert(tk.END, f"System: {recipient} is offline\n")
+                    self.chat_text.see(tk.END)
+                self.update_online_list()
+            time.sleep(5)  # Ping mỗi 5 giây
 
     def update_online_list(self):
         """Cập nhật danh sách người dùng online trên giao diện"""
@@ -295,10 +325,15 @@ class ChatClient:
         self.msg_entry.delete(0, tk.END)
 
     def logout(self):
+        """Đóng ứng dụng hoàn toàn khi logout hoặc nhấn X đỏ"""
         self.running = False
+        self.server_connected = False
         try:
             if self.username:
                 self.socket.send(json.dumps({'type': 'logout'}).encode())
+        except:
+            pass
+        try:
             self.socket.close()
         except:
             pass
@@ -310,9 +345,8 @@ class ChatClient:
         self.clients.clear()
         self.update_online_list()
         self.username_label.config(text="Logged in as: Not logged in")
-        self.chat_frame.pack_forget()
-        self.login_frame.pack(pady=50)
         self.master.title("P2P Chat Application")
+        self.master.destroy()  # Đóng cửa sổ hoàn toàn
 
     def start_p2p_server(self):
         try:
@@ -341,6 +375,12 @@ class ChatClient:
                 if msg['type'] == 'message':
                     self.chat_text.insert(tk.END, f"{msg['sender']}: {msg['message']}\n")
                     self.chat_text.see(tk.END)
+                elif msg['type'] == 'ping':
+                    # Phản hồi ping bằng pong
+                    client_socket.send(json.dumps({
+                        'type': 'pong',
+                        'sender': self.username
+                    }).encode())
             client_socket.close()
         except:
             client_socket.close()
